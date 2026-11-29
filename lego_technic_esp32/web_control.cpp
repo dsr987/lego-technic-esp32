@@ -10,6 +10,7 @@
 #include "positional_servo.h"
 #include "display_control.h"
 #include "serial_log.h"
+#include "i2c_motor_backend.h"
 
 // ---------- Состояние, объявленное в lego_technic_esp32.ino ----------
 
