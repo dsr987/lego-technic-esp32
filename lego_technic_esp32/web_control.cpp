@@ -52,16 +52,101 @@ extern int pfServoSpeedPercent;
 extern void applyLeds();
 extern void buildStatus(char *buf, size_t n);
 
+extern AsyncWebSocket ws;
+extern bool motionArmed;
+
+namespace {
+constexpr size_t WS_MAX_MESSAGE_SIZE = 256;
+constexpr uint8_t WS_COMMAND_QUEUE_SIZE = 16;
+constexpr uint32_t WS_CONTROL_TIMEOUT_MS = 500;
+
+struct QueuedWsMessage {
+  uint16_t length;
+  uint32_t clientId;
+  uint32_t receivedAt;
+  uint8_t data[WS_MAX_MESSAGE_SIZE];
+};
+
+QueuedWsMessage wsCommandQueue[WS_COMMAND_QUEUE_SIZE];
+QueuedWsMessage wsHeartbeatMailbox;
+uint8_t wsQueueHead = 0;
+uint8_t wsQueueTail = 0;
+uint8_t wsQueueCount = 0;
+bool wsHeartbeatPending = false;
+bool wsEmergencyStopPending = false;
+portMUX_TYPE wsQueueMux = portMUX_INITIALIZER_UNLOCKED;
+
+bool isValidHeartbeat(const JsonDocument &doc) {
+  if (!doc["hb"].is<int>() || doc["hb"].as<int>() != 1 || doc.size() != 8) return false;
+  const char *channels[] = {"A", "B", "C", "D", "E", "F", "S"};
+  for (const char *channel : channels) {
+    if (!doc[channel].is<int>()) return false;
+    const int value = doc[channel].as<int>();
+    if (value < -100 || value > 100) return false;
+  }
+  return true;
+}
+
+bool requestsPriorityStop(const JsonDocument &doc) {
+  if (doc.containsKey("reset")) {
+    return doc.size() == 1 && doc["reset"].is<int>() && doc["reset"].as<int>() == 1;
+  }
+  if (doc.containsKey("mode")) {
+    if (!doc["mode"].is<int>()) return false;
+    const int mode = doc["mode"].as<int>();
+    return mode >= MODE_TANK && mode <= MODE_CAR;
+  }
+  return false;
+}
+
+void copyQueuedMessage(QueuedWsMessage &target, AsyncWebSocketClient *client,
+                       const uint8_t *data, size_t len, uint32_t receivedAt) {
+  target.length = static_cast<uint16_t>(len);
+  target.clientId = client ? client->id() : 0;
+  target.receivedAt = receivedAt;
+  memcpy(target.data, data, len);
+}
+
+void pushWsCommandLocked(const QueuedWsMessage &message) {
+  if (wsQueueCount == WS_COMMAND_QUEUE_SIZE) {
+    // При переполнении отбрасываем самую старую команду: свежие действия важнее.
+    wsQueueHead = static_cast<uint8_t>((wsQueueHead + 1) % WS_COMMAND_QUEUE_SIZE);
+    --wsQueueCount;
+  }
+  wsCommandQueue[wsQueueTail] = message;
+  wsQueueTail = static_cast<uint8_t>((wsQueueTail + 1) % WS_COMMAND_QUEUE_SIZE);
+  ++wsQueueCount;
+}
+
+bool popWsCommandLocked(QueuedWsMessage &message) {
+  if (wsQueueCount == 0) return false;
+  message = wsCommandQueue[wsQueueHead];
+  wsQueueHead = static_cast<uint8_t>((wsQueueHead + 1) % WS_COMMAND_QUEUE_SIZE);
+  --wsQueueCount;
+  return true;
+}
+
+void refreshControlTimestamp(uint32_t receivedAt) {
+  // Не позволяем более старой команде откатить watchdog назад.
+  if (static_cast<int32_t>(receivedAt - lastCmdMillis) > 0) {
+    lastCmdMillis = receivedAt;
+  }
+}
+} // namespace
+
+
 // ---------- Обработка входящих команд WebSocket ----------
 
-void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
+static void processWsMessage(uint8_t *data, size_t len,
+                             uint32_t messageMillis, uint32_t clientId) {
   StaticJsonDocument<256> doc;
 
   if (deserializeJson(doc, data, len) != DeserializationError::Ok) {
     return;
   }
 
-  const unsigned long messageMillis = millis();
+  const bool staleControlMessage =
+      static_cast<uint32_t>(millis() - messageMillis) > WS_CONTROL_TIMEOUT_MS;
 
   // Reset persistent ESP32 settings and restore safe defaults.
   if (doc.containsKey("reset")) {
@@ -73,11 +158,12 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     loadPreferences(); // Defaults: center 1500 us, max angle 45 deg, PF Servo speed 50%, reversals/lights off.
     positionalServoSetSpeedPercent(pfServoSpeedPercent);
     engineSimOn = false;
-    stopAll("web reset");
     applyLeds();
-    lastCmdMillis = millis();
 
-    if (client) client->text("{\"reset\":1}");
+    if (clientId != 0) {
+      AsyncWebSocketClient *client = ws.client(clientId);
+      if (client) client->text("{\"reset\":1}");
+    }
     return;
   }
 
@@ -148,7 +234,8 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     }
     posCRequestSeen = true;
     lastPosCRequestMs = messageMillis;
-    lastCmdMillis = messageMillis;
+    if (!motionArmed || staleControlMessage) return;
+    refreshControlTimestamp(messageMillis);
     positionalServoRequest(positionTarget);
     return;
   }
@@ -184,6 +271,32 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
       return;
     }
 
+    if (staleControlMessage) return;
+
+    if (!motionArmed) {
+      const neutral = a == 0 && b == 0 && c == 0 && d == 0 &&
+          e == 0 && f == 0 && steer == 0;
+      if (!neutral) return;
+
+      // Повторяем RELEASE, если предыдущая аварийная остановка не смогла
+      // получить I2C mutex. До успешного вызова всех четырёх RELEASE
+      // движение остаётся заблокированным.
+      if (!i2cMotorBackendStopAll()) return;
+
+      applyMotorA(0);
+      applyMotorB(0);
+      if (motorModeC != 2) applyMotorC(0);
+      applyMotorD(0);
+      applyMotorE(0);
+      applyMotorF(0);
+      applySteer(0);
+      updateDriverStandby();
+      motionArmed = true;
+      refreshControlTimestamp(messageMillis);
+      serialLogPrintln("[FW][CONTROL] Neutral heartbeat received; motion re-armed");
+      return;
+    }
+
     applyMotorA(a);
     if (!engineSimOn) applyMotorB(b);
     // В позиционном режиме канал C принадлежит автономному регулятору.
@@ -193,7 +306,7 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     applyMotorF(f);
     applySteer(steer);
     updateDriverStandby();
-    lastCmdMillis = messageMillis;
+    refreshControlTimestamp(messageMillis);
     return;
   }
 
@@ -207,10 +320,8 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
       return;
     }
 
-    lastCmdMillis = millis();
     currentMode = static_cast<Mode>(requestedMode);
     engineSimOn = false;
-    stopAll("mode change");
     return;
   }
 
@@ -218,7 +329,6 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
   if (doc.containsKey("trim")) {
     if (!doc["trim"].is<int>()) return;
 
-    lastCmdMillis = millis();
     // Center calibration shifts the neutral position by up to +/-90 degrees.
     // The 500..2500 us command range then retains room for +/-90-degree steering.
     const int trimDegrees = constrain(doc["trim"].as<int>(), -90, 90);
@@ -234,7 +344,6 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
   if (doc.containsKey("maxdeg")) {
     if (!doc["maxdeg"].is<int>()) return;
 
-    lastCmdMillis = millis();
     steerMaxAngleDeg = constrain(doc["maxdeg"].as<int>(), 45, 90);
 
     saveSteeringMaxAngle(steerMaxAngleDeg);
@@ -257,6 +366,7 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
 
     if (val < -100 || val > 100) return;
     if (strcmp(ch, "C") == 0 && motorModeC == 2) return;
+    if (staleControlMessage || (!motionArmed && val != 0)) return;
 
     if (strcmp(ch, "A") != 0 &&
         strcmp(ch, "B") != 0 &&
@@ -335,6 +445,7 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     if (!doc["eng"].is<int>()) return;
 
     bool requestedEngineSim = doc["eng"].as<int>() == 1;
+    if (requestedEngineSim && (!motionArmed || staleControlMessage)) return;
     engineSimOn = requestedEngineSim && currentMode == MODE_CAR;
     serialLogPrintf("[ENG][WS] request=%s mode=%d accepted=%s A=%d B=%d\n",
         requestedEngineSim ? "ON" : "OFF", (int)currentMode,
@@ -350,7 +461,7 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
 
   // Применяем команду управления только после проверки
   if (hasChannel) {
-    lastCmdMillis = millis();
+    if (motionArmed) refreshControlTimestamp(messageMillis);
 
     if (strcmp(ch, "A") == 0) {
       applyMotorA(val);
@@ -367,19 +478,78 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     } else if (strcmp(ch, "S") == 0) {
       applySteer(val);
     }
-  } else if (doc.containsKey("revA") ||
-             doc.containsKey("revB") ||
-             doc.containsKey("revC") ||
-             doc.containsKey("revD") ||
-             doc.containsKey("revE") ||
-             doc.containsKey("revF") ||
-             doc.containsKey("ledF") ||
-             doc.containsKey("ledR") ||
-             doc.containsKey("eng")) {
-    lastCmdMillis = millis();
   }
 
   updateDriverStandby();
+}
+
+// ---------- Очередь WebSocket: callback только принимает данные ----------
+
+void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
+  if (!data || len == 0 || len >= WS_MAX_MESSAGE_SIZE) return;
+
+  StaticJsonDocument<256> doc;
+  if (deserializeJson(doc, data, len) != DeserializationError::Ok) return;
+
+  const bool heartbeat = doc.containsKey("hb");
+  if (heartbeat && !isValidHeartbeat(doc)) return;
+
+  QueuedWsMessage message;
+  copyQueuedMessage(message, client, data, len, millis());
+
+  portENTER_CRITICAL(&wsQueueMux);
+  if (requestsPriorityStop(doc)) {
+    // Сброс/смена режима вытесняют накопившиеся команды движения.
+    wsEmergencyStopPending = true;
+    wsQueueHead = wsQueueTail = wsQueueCount = 0;
+    wsHeartbeatPending = false;
+    pushWsCommandLocked(message);
+  } else if (heartbeat) {
+    // Heartbeat не накапливаются: хранится только самое свежее состояние.
+    wsHeartbeatMailbox = message;
+    wsHeartbeatPending = true;
+  } else {
+    pushWsCommandLocked(message);
+  }
+  portEXIT_CRITICAL(&wsQueueMux);
+}
+
+void processPendingWsMessages() {
+  QueuedWsMessage message;
+  bool haveMessage = false;
+  bool emergencyStop = false;
+
+  portENTER_CRITICAL(&wsQueueMux);
+  emergencyStop = wsEmergencyStopPending;
+  wsEmergencyStopPending = false;
+
+  if (wsQueueCount > 0 && wsHeartbeatPending) {
+    const int32_t order = static_cast<int32_t>(
+        wsCommandQueue[wsQueueHead].receivedAt - wsHeartbeatMailbox.receivedAt);
+    if (order <= 0) {
+      haveMessage = popWsCommandLocked(message);
+    } else {
+      message = wsHeartbeatMailbox;
+      wsHeartbeatPending = false;
+      haveMessage = true;
+    }
+  } else if (wsQueueCount > 0) {
+    haveMessage = popWsCommandLocked(message);
+  } else if (wsHeartbeatPending) {
+    message = wsHeartbeatMailbox;
+    wsHeartbeatPending = false;
+    haveMessage = true;
+  }
+  portEXIT_CRITICAL(&wsQueueMux);
+
+  if (emergencyStop) {
+    stopAll("web emergency request");
+  }
+
+  if (haveMessage) {
+    processWsMessage(message.data, message.length,
+                     message.receivedAt, message.clientId);
+  }
 }
 
 // ---------- События WebSocket ----------
