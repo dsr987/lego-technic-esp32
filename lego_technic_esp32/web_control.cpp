@@ -495,7 +495,7 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
   const bool heartbeat = doc.containsKey("hb");
   if (heartbeat && !isValidHeartbeat(doc)) return;
 
-  QueuedWsMessage message;
+  QueuedWsMessage message = {};
   copyQueuedMessage(message, client, data, len, millis());
 
   portENTER_CRITICAL(&wsQueueMux);
