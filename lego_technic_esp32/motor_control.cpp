@@ -27,6 +27,7 @@ extern bool reverseD;
 extern bool reverseE;
 extern bool reverseF;
 extern bool engineSimOn;
+extern bool motionArmed;
 
 
 // ---------- Базовое управление мостом TB6612FNG ----------
@@ -157,6 +158,7 @@ void updateDriverStandby() {
 // ---------- Аварийная остановка ----------
 
 void stopAll(const char *reason) {
+  motionArmed = false;
   serialLogPrintf("[FW][STOP] reason=%s\n", reason ? reason : "unspecified");
   // Отменяем автоматическое позиционирование C перед общей остановкой.
   positionalServoCancel();
