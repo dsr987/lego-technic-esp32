@@ -70,10 +70,12 @@ struct QueuedWsMessage {
 
 QueuedWsMessage wsCommandQueue[WS_COMMAND_QUEUE_SIZE];
 QueuedWsMessage wsHeartbeatMailbox;
+QueuedWsMessage wsPriorityMailbox;
 uint8_t wsQueueHead = 0;
 uint8_t wsQueueTail = 0;
 uint8_t wsQueueCount = 0;
 bool wsHeartbeatPending = false;
+bool wsPriorityPending = false;
 bool wsEmergencyStopPending = false;
 portMUX_TYPE wsQueueMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -504,7 +506,8 @@ void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
     wsEmergencyStopPending = true;
     wsQueueHead = wsQueueTail = wsQueueCount = 0;
     wsHeartbeatPending = false;
-    pushWsCommandLocked(message);
+    wsPriorityMailbox = message;
+    wsPriorityPending = true;
   } else if (heartbeat) {
     // Heartbeat не накапливаются: хранится только самое свежее состояние.
     wsHeartbeatMailbox = message;
@@ -524,7 +527,11 @@ void processPendingWsMessages() {
   emergencyStop = wsEmergencyStopPending;
   wsEmergencyStopPending = false;
 
-  if (wsQueueCount > 0 && wsHeartbeatPending) {
+  if (wsPriorityPending) {
+    message = wsPriorityMailbox;
+    wsPriorityPending = false;
+    haveMessage = true;
+  } else if (wsQueueCount > 0 && wsHeartbeatPending) {
     const int32_t order = static_cast<int32_t>(
         wsCommandQueue[wsQueueHead].receivedAt - wsHeartbeatMailbox.receivedAt);
     if (order <= 0) {
