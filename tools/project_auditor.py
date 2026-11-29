@@ -149,11 +149,11 @@ def check_gui_heartbeat_safety() -> None:
         report("FAIL", "Не удалось прочитать web_page.cpp for heartbeat regression checks")
         return
 
-    expected_packet = "ws.send(JSON.stringify({hb:1, A:lastSent.A, B:lastSent.B, C:lastSent.C, D:lastSent.D, S:lastSent.S}));"
+    expected_packet = "ws.send(JSON.stringify({hb:1, A:lastSent.A, B:lastSent.B, C:lastSent.C, D:lastSent.D, E:lastSent.E, F:lastSent.F, S:lastSent.S}));"
     if expected_packet in page and "}, 150);" in page:
-        report("PASS", "Heartbeat каждые 150 мс передаёт актуальные значения A/B/C/D/S")
+        report("PASS", "Heartbeat каждые 150 мс передаёт актуальные значения A–F и S")
     else:
-        report("FAIL", "Heartbeat должен каждые 150 мс передавать актуальные значения всех каналов")
+        report("FAIL", "Heartbeat должен каждые 150 мс передавать актуальные значения A–F и S")
 
     open_start = page.find("ws.onopen = function(){")
     close_start = page.find("ws.onclose = function(){", open_start)
@@ -215,20 +215,27 @@ def check_firmware_heartbeat_and_watchdog() -> None:
     heartbeat_start = control.find('if (doc.containsKey("hb"))')
     heartbeat_end = control.find("// Переключение режима", heartbeat_start)
     hb = control[heartbeat_start:heartbeat_end] if heartbeat_start >= 0 and heartbeat_end > heartbeat_start else ""
+    callback_start = control.find("void handleWsMessage(")
+    callback_end = control.find("void processPendingWsMessages()", callback_start)
+    callback = control[callback_start:callback_end] if callback_start >= 0 and callback_end > callback_start else ""
     checks = (
-        'doc.size() != 6' in hb,
+        'doc.size() != 8' in hb,
         'doc["hb"].is<int>()' in hb,
-        'doc["A"].is<int>()' in hb and 'doc["B"].is<int>()' in hb,
-        'doc["C"].is<int>()' in hb and 'doc["D"].is<int>()' in hb and 'doc["S"].is<int>()' in hb,
-        "applyMotorA(a)" in hb and "applyMotorB(b)" in hb and "applyMotorC(c)" in hb and "applyMotorD(d)" in hb,
+        all(f'doc["{channel}"].is<int>()' in hb for channel in ("A", "B", "C", "D", "E", "F", "S")),
+        all(f"applyMotor{channel}(" in hb for channel in ("A", "B", "C", "D", "E", "F")),
         "applySteer(steer)" in hb,
-        "lastCmdMillis = messageMillis" in hb,
+        "refreshControlTimestamp(messageMillis)" in hb,
         "updateDriverStandby()" in hb,
+        "wsHeartbeatMailbox = message" in callback and "pushWsCommandLocked(message)" in callback,
+        not any(token in callback for token in ("applyMotor", "stopAll(", "prefs.clear", "positionalServoRequest")),
+        "stopAll(\"web emergency request\")" in control,
+        "const bool neutral =" in hb and "motionArmed = true" in hb,
+        "processPendingWsMessages();" in app,
     )
     if all(checks):
-        report("PASS", "Heartbeat валидирует и применяет актуальные команды всех каналов")
+        report("PASS", "Heartbeat A–F/S валидируется и применяется из основного loop()")
     else:
-        report("FAIL", "Heartbeat должен проверять A/B/C/D/S, применять команды и обновлять watchdog")
+        report("FAIL", "Heartbeat должен проверять A–F/S, обновлять watchdog по времени приёма и соблюдать блокировку после STOP")
 
     timeout_ok = "const unsigned long CMD_TIMEOUT_MS = 500;" in app
     watchdog_ok = "watchdogNow - lastCommandAt" in app and "millis() - lastCmdMillis" in app and "stopAll();" in app
