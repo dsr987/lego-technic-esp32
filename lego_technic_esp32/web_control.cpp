@@ -229,13 +229,13 @@ static void processWsMessage(uint8_t *data, size_t len,
     } else {
       return;
     }
+    if (!motionArmed || staleControlMessage) return;
     if (posCRequestSeen &&
         (unsigned long)(messageMillis - lastPosCRequestMs) < POS_C_COOLDOWN_MS) {
       return;
     }
     posCRequestSeen = true;
     lastPosCRequestMs = messageMillis;
-    if (!motionArmed || staleControlMessage) return;
     refreshControlTimestamp(messageMillis);
     positionalServoRequest(positionTarget);
     return;
@@ -275,7 +275,7 @@ static void processWsMessage(uint8_t *data, size_t len,
     if (staleControlMessage) return;
 
     if (!motionArmed) {
-      const neutral = a == 0 && b == 0 && c == 0 && d == 0 &&
+      const bool neutral = a == 0 && b == 0 && c == 0 && d == 0 &&
           e == 0 && f == 0 && steer == 0;
       if (!neutral) return;
 
