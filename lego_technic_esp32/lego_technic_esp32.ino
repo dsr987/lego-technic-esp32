@@ -106,7 +106,8 @@ AsyncWebSocket ws("/ws");
 // Если команды управления не поступают в течение
 // указанного времени, моторы должны быть остановлены.
 // Эти метки записываются асинхронным обработчиком WebSocket и читаются из loop().
-volatile unsigned long lastCmdMillis = 0; // Последняя команда управления или пакет heartbeat с актуальными значениями
+volatile unsigned long lastCmdMillis = 0; // Время последнего корректного управляющего heartbeat/команды
+bool motionArmed = false; // После STOP движение разрешается только нейтральным heartbeat
 const unsigned long CMD_TIMEOUT_MS = 500;
 unsigned long lastDisplayStatusMillis = 0;
 unsigned long lastWebStatusMillis = 0;
@@ -534,6 +535,10 @@ void setup() {
 // ---------- Основной цикл ----------
 
 void loop() {
+
+  // WebSocket callback не управляет моторами и не выполняет I2C/NVS:
+  // одна команда за проход переносится сюда, в основной поток.
+  processPendingWsMessages();
 
   // I²C-команда включения OLED обрабатывается только из loop(), не из AsyncTCP.
   processDisplayControl();
