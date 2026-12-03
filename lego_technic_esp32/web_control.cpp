@@ -397,9 +397,9 @@ static void processWsMessage(uint8_t *data, size_t len,
     if (requestedReverseB != reverseB) {
       reverseB = requestedReverseB;
       saveReverseB(reverseB);
-      // Сразу применяем новый реверс к сохранённой логической команде B.
-      // Это одинаково работает для ручного управления и имитации ДВС.
-      applyMotorB(motorBVal);
+      // Применяем новый реверс сразу, но не выводим мотор из STOP.
+      // При disarmed состояние обновится при штатном нейтральном re-arm.
+      if (motionArmed) applyMotorB(motorBVal);
     }
   }
 
