@@ -105,8 +105,9 @@ AsyncWebSocket ws("/ws");
 
 // Если команды управления не поступают в течение
 // указанного времени, моторы должны быть остановлены.
-// Эти метки записываются асинхронным обработчиком WebSocket и читаются из loop().
-volatile unsigned long lastCmdMillis = 0; // Последняя команда управления или пакет heartbeat с актуальными значениями
+// Метка обновляется только после обработки корректной команды в основном loop().
+volatile unsigned long lastCmdMillis = 0; // Время последнего корректного управляющего heartbeat/команды
+bool motionArmed = false; // После STOP движение разрешается только нейтральным heartbeat
 const unsigned long CMD_TIMEOUT_MS = 500;
 unsigned long lastDisplayStatusMillis = 0;
 unsigned long lastWebStatusMillis = 0;
@@ -251,14 +252,31 @@ void appendSerialLog(const char *message) {
 }
 void appendJsonString(String &json, const char *value) {
   json += '"';
+  if (!value) {
+    json += '"';
+    return;
+  }
+
+  static const char HEX[] = "0123456789ABCDEF";
   for (const unsigned char *p = reinterpret_cast<const unsigned char *>(value); *p; ++p) {
     switch (*p) {
       case '"': json += "\\\""; break;
       case '\\': json += "\\\\"; break;
-      case '\n': json += "\n"; break;
+      case '\b': json += "\\b"; break;
+      case '\f': json += "\\f"; break;
+      case '\n': json += "\\n"; break;
       case '\r': json += "\\r"; break;
       case '\t': json += "\\t"; break;
-      default: if (*p >= 0x20) json += static_cast<char>(*p); break;
+      default:
+        if (*p < 0x20) {
+          json += "\\u00";
+          json += HEX[*p >> 4];
+          json += HEX[*p & 0x0F];
+        } else {
+          // UTF-8 bytes >= 0x20 сохраняются без изменений.
+          json += static_cast<char>(*p);
+        }
+        break;
     }
   }
   json += '"';
@@ -534,6 +552,10 @@ void setup() {
 // ---------- Основной цикл ----------
 
 void loop() {
+
+  // WebSocket callback не управляет моторами и не выполняет I2C/NVS:
+  // одна команда за проход переносится сюда, в основной поток.
+  processPendingWsMessages();
 
   // I²C-команда включения OLED обрабатывается только из loop(), не из AsyncTCP.
   processDisplayControl();

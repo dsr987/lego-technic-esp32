@@ -142,6 +142,54 @@ def check_motor_safety_anchor() -> None:
         report("FAIL", "motor_control.cpp не содержит void stopAll()")
 
 
+def check_motor_b_state_consistency() -> None:
+    """motorBVal stores the logical command; reverseB is applied only at the output."""
+    motor = read_text(SOURCE_DIR / "motor_control.cpp")
+    control = read_text(SOURCE_DIR / "web_control.cpp")
+    if motor is None or control is None:
+        report("FAIL", "Не удалось прочитать исходники для проверки состояния мотора B")
+        return
+
+    output_helper = re.search(
+        r"static void applyMotorBOutput\s*\(\s*\)\s*\{(?P<body>.*?)\n\}",
+        motor,
+        re.DOTALL,
+    )
+    engine_block = re.search(
+        r"void applyMotorA\s*\(int val\)\s*\{(?P<body>.*?)\n\}",
+        motor,
+        re.DOTALL,
+    )
+    manual_block = re.search(
+        r"void applyMotorB\s*\(int val\)\s*\{(?P<body>.*?)\n\}",
+        motor,
+        re.DOTALL,
+    )
+    reverse_block = re.search(
+        r'if \(doc.containsKey\("revB"\)\) \{(?P<body>.*?)\n  \}',
+        control,
+        re.DOTALL,
+    )
+
+    checks = (
+        output_helper is not None
+        and "reverseB ? -motorBVal : motorBVal" in output_helper.group("body"),
+        engine_block is not None
+        and "motorBVal = aux;" in engine_block.group("body")
+        and "applyMotorBOutput();" in engine_block.group("body"),
+        manual_block is not None
+        and "motorBVal = constrain(val, -100, 100);" in manual_block.group("body")
+        and "applyMotorBOutput();" in manual_block.group("body"),
+        reverse_block is not None
+        and "requestedReverseB != reverseB" in reverse_block.group("body")
+        and "if (motionArmed) applyMotorB(motorBVal);" in reverse_block.group("body"),
+    )
+    if all(checks):
+        report("PASS", "Мотор B хранит логическую команду, reverseB применяется только на выходе и сразу обновляется")
+    else:
+        report("FAIL", "Состояние мотора B и применение reverseB должны быть унифицированы для ручного и engine-sim режимов")
+
+
 def check_gui_heartbeat_safety() -> None:
     """Heartbeat должен повторять актуальные значения управления без дополнительных reconnect-защит."""
     page = read_text(SOURCE_DIR / "web_page.cpp")
@@ -149,11 +197,11 @@ def check_gui_heartbeat_safety() -> None:
         report("FAIL", "Не удалось прочитать web_page.cpp for heartbeat regression checks")
         return
 
-    expected_packet = "ws.send(JSON.stringify({hb:1, A:lastSent.A, B:lastSent.B, C:lastSent.C, D:lastSent.D, S:lastSent.S}));"
+    expected_packet = "ws.send(JSON.stringify({hb:1, A:lastSent.A, B:lastSent.B, C:lastSent.C, D:lastSent.D, E:lastSent.E, F:lastSent.F, S:lastSent.S}));"
     if expected_packet in page and "}, 150);" in page:
-        report("PASS", "Heartbeat каждые 150 мс передаёт актуальные значения A/B/C/D/S")
+        report("PASS", "Heartbeat каждые 150 мс передаёт актуальные значения A–F и S")
     else:
-        report("FAIL", "Heartbeat должен каждые 150 мс передавать актуальные значения всех каналов")
+        report("FAIL", "Heartbeat должен каждые 150 мс передавать актуальные значения A–F и S")
 
     open_start = page.find("ws.onopen = function(){")
     close_start = page.find("ws.onclose = function(){", open_start)
@@ -215,20 +263,27 @@ def check_firmware_heartbeat_and_watchdog() -> None:
     heartbeat_start = control.find('if (doc.containsKey("hb"))')
     heartbeat_end = control.find("// Переключение режима", heartbeat_start)
     hb = control[heartbeat_start:heartbeat_end] if heartbeat_start >= 0 and heartbeat_end > heartbeat_start else ""
+    callback_start = control.find("void handleWsMessage(")
+    callback_end = control.find("void processPendingWsMessages()", callback_start)
+    callback = control[callback_start:callback_end] if callback_start >= 0 and callback_end > callback_start else ""
     checks = (
-        'doc.size() != 6' in hb,
+        'doc.size() != 8' in hb,
         'doc["hb"].is<int>()' in hb,
-        'doc["A"].is<int>()' in hb and 'doc["B"].is<int>()' in hb,
-        'doc["C"].is<int>()' in hb and 'doc["D"].is<int>()' in hb and 'doc["S"].is<int>()' in hb,
-        "applyMotorA(a)" in hb and "applyMotorB(b)" in hb and "applyMotorC(c)" in hb and "applyMotorD(d)" in hb,
+        all(f'doc["{channel}"].is<int>()' in hb for channel in ("A", "B", "C", "D", "E", "F", "S")),
+        all(f"applyMotor{channel}(" in hb for channel in ("A", "B", "C", "D", "E", "F")),
         "applySteer(steer)" in hb,
-        "lastCmdMillis = messageMillis" in hb,
+        "refreshControlTimestamp(messageMillis)" in hb,
         "updateDriverStandby()" in hb,
+        "wsHeartbeatMailbox = message" in callback and "pushWsCommandLocked(message)" in callback,
+        not any(token in callback for token in ("applyMotor", "stopAll(", "prefs.clear", "positionalServoRequest")),
+        "stopAll(\"web emergency request\")" in control,
+        "const bool neutral =" in hb and "motionArmed = true" in hb,
+        "processPendingWsMessages();" in app,
     )
     if all(checks):
-        report("PASS", "Heartbeat валидирует и применяет актуальные команды всех каналов")
+        report("PASS", "Heartbeat A–F/S валидируется и применяется из основного loop()")
     else:
-        report("FAIL", "Heartbeat должен проверять A/B/C/D/S, применять команды и обновлять watchdog")
+        report("FAIL", "Heartbeat должен проверять A–F/S, обновлять watchdog по времени приёма и соблюдать блокировку после STOP")
 
     timeout_ok = "const unsigned long CMD_TIMEOUT_MS = 500;" in app
     watchdog_ok = "watchdogNow - lastCommandAt" in app and "millis() - lastCmdMillis" in app and "stopAll();" in app
@@ -553,6 +608,76 @@ def check_battery_warning_regressions() -> None:
 
 
 
+def check_battery_motor_rest_regressions() -> None:
+    """Battery percentage must settle only when every physical output is idle."""
+    monitor = read_text(SOURCE_DIR / "battery_monitor.cpp")
+    if monitor is None:
+        report("FAIL", "Не удалось прочитать battery_monitor.cpp для проверки покоя моторов")
+        return
+
+    update_status = re.search(
+        r"void updateStatus\s*\(\s*\)\s*\{(?P<body>.*?)\n\}",
+        monitor,
+        re.DOTALL,
+    )
+    if update_status is None:
+        report("FAIL", "Не найдена функция updateStatus()")
+        return
+
+    body = update_status.group("body")
+    required_channels = (
+        "motorAVal == 0",
+        "motorBVal == 0",
+        "motorCVal == 0",
+        "motorDVal == 0",
+        "motorEVal == 0",
+        "motorFVal == 0",
+        "servoVal == 0",
+    )
+    missing = [channel for channel in required_channels if channel not in body]
+    if not missing and "engineSimOn" not in body and "currentMode" not in body:
+        report("PASS", "Battery Monitor учитывает A–F и рулевой сервопривод, включая B при имитации ДВС")
+    else:
+        details = ", ".join(missing) if missing else "условие покоя зависит от режима имитации"
+        report("FAIL", "Battery Monitor не учитывает все активные выходы: " + details)
+
+
+def check_json_control_character_escaping() -> None:
+    """JSON strings must escape quotes, backslashes, and every U+0000–U+001F control."""
+    app = read_text(SOURCE_DIR / "lego_technic_esp32.ino")
+    if app is None:
+        report("FAIL", "Не удалось прочитать сериализатор JSON")
+        return
+
+    helper = re.search(
+        r"void appendJsonString\s*\(\s*String\s*&json\s*,\s*const char\s*\*value\s*\)\s*\{(?P<body>.*?)\n\}",
+        app,
+        re.DOTALL,
+    )
+    if helper is None:
+        report("FAIL", "Не найдена функция appendJsonString()")
+        return
+
+    body = helper.group("body")
+    required = (
+        r"""case '"':""",
+        r"""case '\\':""",
+        r"""case '\b':""",
+        r"""case '\f':""",
+        r"""case '\n':""",
+        r"""case '\r':""",
+        r"""case '\t':""",
+        "if (*p < 0x20)",
+        r"""json += "\\u00";""",
+        "if (!value)",
+    )
+    missing = [token for token in required if token not in body]
+    if not missing:
+        report("PASS", "JSON-сериализатор экранирует кавычки, обратный слеш и все управляющие символы")
+    else:
+        report("FAIL", "Неполное JSON-экранирование: " + ", ".join(missing))
+
+
 def check_battery_calibration() -> None:
     """Keep the physical divider ratio distinct from the field-calibration multiplier."""
     monitor = read_text(SOURCE_DIR / "battery_monitor.cpp")
@@ -603,9 +728,12 @@ def main() -> int:
         print("\n--- Проверка модулей ---")
         check_module_pairs()
         check_battery_calibration()
+        check_battery_motor_rest_regressions()
         print("\n--- Проверка приложения ---")
         check_app_entry_points()
         check_motor_safety_anchor()
+        check_motor_b_state_consistency()
+        check_json_control_character_escaping()
         print("\n--- Регрессионные проверки безопасности управления ---")
         check_gui_heartbeat_safety()
         check_gui_engine_guards()
