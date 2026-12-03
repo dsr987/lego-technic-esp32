@@ -142,6 +142,54 @@ def check_motor_safety_anchor() -> None:
         report("FAIL", "motor_control.cpp не содержит void stopAll()")
 
 
+def check_motor_b_state_consistency() -> None:
+    """motorBVal stores the logical command; reverseB is applied only at the output."""
+    motor = read_text(SOURCE_DIR / "motor_control.cpp")
+    control = read_text(SOURCE_DIR / "web_control.cpp")
+    if motor is None or control is None:
+        report("FAIL", "Не удалось прочитать исходники для проверки состояния мотора B")
+        return
+
+    output_helper = re.search(
+        r"static void applyMotorBOutput\\s*\\(\\s*\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        motor,
+        re.DOTALL,
+    )
+    engine_block = re.search(
+        r"void applyMotorA\\s*\\(int val\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        motor,
+        re.DOTALL,
+    )
+    manual_block = re.search(
+        r"void applyMotorB\\s*\\(int val\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        motor,
+        re.DOTALL,
+    )
+    reverse_block = re.search(
+        r'if \\(doc.containsKey\\("revB"\\)\\) \\{(?P<body>.*?)\\n  \\}',
+        control,
+        re.DOTALL,
+    )
+
+    checks = (
+        output_helper is not None
+        and "reverseB ? -motorBVal : motorBVal" in output_helper.group("body"),
+        engine_block is not None
+        and "motorBVal = aux;" in engine_block.group("body")
+        and "applyMotorBOutput();" in engine_block.group("body"),
+        manual_block is not None
+        and "motorBVal = constrain(val, -100, 100);" in manual_block.group("body")
+        and "applyMotorBOutput();" in manual_block.group("body"),
+        reverse_block is not None
+        and "requestedReverseB != reverseB" in reverse_block.group("body")
+        and "applyMotorB(motorBVal);" in reverse_block.group("body"),
+    )
+    if all(checks):
+        report("PASS", "Мотор B хранит логическую команду, reverseB применяется только на выходе и сразу обновляется")
+    else:
+        report("FAIL", "Состояние мотора B и применение reverseB должны быть унифицированы для ручного и engine-sim режимов")
+
+
 def check_gui_heartbeat_safety() -> None:
     """Heartbeat должен повторять актуальные значения управления без дополнительных reconnect-защит."""
     page = read_text(SOURCE_DIR / "web_page.cpp")
@@ -613,6 +661,7 @@ def main() -> int:
         print("\n--- Проверка приложения ---")
         check_app_entry_points()
         check_motor_safety_anchor()
+        check_motor_b_state_consistency()
         print("\n--- Регрессионные проверки безопасности управления ---")
         check_gui_heartbeat_safety()
         check_gui_engine_guards()
