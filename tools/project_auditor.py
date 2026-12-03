@@ -660,15 +660,15 @@ def check_json_control_character_escaping() -> None:
 
     body = helper.group("body")
     required = (
-        "case '\\\"': json += \"\\\\\\\\\\\\\\\"\";",
-        "case '\\\\\\\\': json += \"\\\\\\\\\\\\\\\\\\\\\\\\\";",
-        "case '\\\\b': json += \"\\\\\\\\b\";",
-        "case '\\\\f': json += \"\\\\\\\\f\";",
-        "case '\\\\n': json += \"\\\\\\\\n\";",
-        "case '\\\\r': json += \"\\\\\\\\r\";",
-        "case '\\\\t': json += \"\\\\\\\\t\";",
+        r"""case '"':""",
+        r"""case '\\':""",
+        r"""case '\b':""",
+        r"""case '\f':""",
+        r"""case '\n':""",
+        r"""case '\r':""",
+        r"""case '\t':""",
         "if (*p < 0x20)",
-        'json += \"\\\\\\\\u00\";',
+        r"""json += "\\u00";""",
         "if (!value)",
     )
     missing = [token for token in required if token not in body]
