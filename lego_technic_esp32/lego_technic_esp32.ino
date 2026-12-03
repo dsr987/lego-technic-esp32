@@ -252,14 +252,31 @@ void appendSerialLog(const char *message) {
 }
 void appendJsonString(String &json, const char *value) {
   json += '"';
+  if (!value) {
+    json += '"';
+    return;
+  }
+
+  static const char HEX[] = "0123456789ABCDEF";
   for (const unsigned char *p = reinterpret_cast<const unsigned char *>(value); *p; ++p) {
     switch (*p) {
       case '"': json += "\\\""; break;
       case '\\': json += "\\\\"; break;
-      case '\n': json += "\n"; break;
+      case '\b': json += "\\b"; break;
+      case '\f': json += "\\f"; break;
+      case '\n': json += "\\n"; break;
       case '\r': json += "\\r"; break;
       case '\t': json += "\\t"; break;
-      default: if (*p >= 0x20) json += static_cast<char>(*p); break;
+      default:
+        if (*p < 0x20) {
+          json += "\\u00";
+          json += HEX[*p >> 4];
+          json += HEX[*p & 0x0F];
+        } else {
+          // UTF-8 bytes >= 0x20 сохраняются без изменений.
+          json += static_cast<char>(*p);
+        }
+        break;
     }
   }
   json += '"';
