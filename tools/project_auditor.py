@@ -642,6 +642,42 @@ def check_battery_motor_rest_regressions() -> None:
         report("FAIL", "Battery Monitor не учитывает все активные выходы: " + details)
 
 
+def check_json_control_character_escaping() -> None:
+    """JSON strings must escape quotes, backslashes, and every U+0000–U+001F control."""
+    app = read_text(SOURCE_DIR / "lego_technic_esp32.ino")
+    if app is None:
+        report("FAIL", "Не удалось прочитать сериализатор JSON")
+        return
+
+    helper = re.search(
+        r"void appendJsonString\s*\(\s*String\s*&json\s*,\s*const char\s*\*value\s*\)\s*\{(?P<body>.*?)\n\}",
+        app,
+        re.DOTALL,
+    )
+    if helper is None:
+        report("FAIL", "Не найдена функция appendJsonString()")
+        return
+
+    body = helper.group("body")
+    required = (
+        "case '\\\"': json += \"\\\\\\\\\\\\\\\"\";",
+        "case '\\\\\\\\': json += \"\\\\\\\\\\\\\\\\\\\\\\\\\";",
+        "case '\\\\b': json += \"\\\\\\\\b\";",
+        "case '\\\\f': json += \"\\\\\\\\f\";",
+        "case '\\\\n': json += \"\\\\\\\\n\";",
+        "case '\\\\r': json += \"\\\\\\\\r\";",
+        "case '\\\\t': json += \"\\\\\\\\t\";",
+        "if (*p < 0x20)",
+        'json += \"\\\\\\\\u00\";',
+        "if (!value)",
+    )
+    missing = [token for token in required if token not in body]
+    if not missing:
+        report("PASS", "JSON-сериализатор экранирует кавычки, обратный слеш и все управляющие символы")
+    else:
+        report("FAIL", "Неполное JSON-экранирование: " + ", ".join(missing))
+
+
 def check_battery_calibration() -> None:
     """Keep the physical divider ratio distinct from the field-calibration multiplier."""
     monitor = read_text(SOURCE_DIR / "battery_monitor.cpp")
@@ -697,6 +733,7 @@ def main() -> int:
         check_app_entry_points()
         check_motor_safety_anchor()
         check_motor_b_state_consistency()
+        check_json_control_character_escaping()
         print("\n--- Регрессионные проверки безопасности управления ---")
         check_gui_heartbeat_safety()
         check_gui_engine_guards()
