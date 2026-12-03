@@ -151,22 +151,22 @@ def check_motor_b_state_consistency() -> None:
         return
 
     output_helper = re.search(
-        r"static void applyMotorBOutput\\s*\\(\\s*\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        r"static void applyMotorBOutput\s*\(\s*\)\s*\{(?P<body>.*?)\n\}",
         motor,
         re.DOTALL,
     )
     engine_block = re.search(
-        r"void applyMotorA\\s*\\(int val\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        r"void applyMotorA\s*\(int val\)\s*\{(?P<body>.*?)\n\}",
         motor,
         re.DOTALL,
     )
     manual_block = re.search(
-        r"void applyMotorB\\s*\\(int val\\)\\s*\\{(?P<body>.*?)\\n\\}",
+        r"void applyMotorB\s*\(int val\)\s*\{(?P<body>.*?)\n\}",
         motor,
         re.DOTALL,
     )
     reverse_block = re.search(
-        r'if \\(doc.containsKey\\("revB"\\)\\) \\{(?P<body>.*?)\\n  \\}',
+        r'if \(doc.containsKey\("revB"\)\) \{(?P<body>.*?)\n  \}',
         control,
         re.DOTALL,
     )
