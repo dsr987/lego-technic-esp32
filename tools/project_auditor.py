@@ -608,6 +608,40 @@ def check_battery_warning_regressions() -> None:
 
 
 
+def check_battery_motor_rest_regressions() -> None:
+    """Battery percentage must settle only when every physical output is idle."""
+    monitor = read_text(SOURCE_DIR / "battery_monitor.cpp")
+    if monitor is None:
+        report("FAIL", "Не удалось прочитать battery_monitor.cpp для проверки покоя моторов")
+        return
+
+    update_status = re.search(
+        r"void updateStatus\s*\(\s*\)\s*\{(?P<body>.*?)\n\}",
+        monitor,
+        re.DOTALL,
+    )
+    if update_status is None:
+        report("FAIL", "Не найдена функция updateStatus()")
+        return
+
+    body = update_status.group("body")
+    required_channels = (
+        "motorAVal == 0",
+        "motorBVal == 0",
+        "motorCVal == 0",
+        "motorDVal == 0",
+        "motorEVal == 0",
+        "motorFVal == 0",
+        "servoVal == 0",
+    )
+    missing = [channel for channel in required_channels if channel not in body]
+    if not missing and "engineSimOn" not in body and "currentMode" not in body:
+        report("PASS", "Battery Monitor учитывает A–F и рулевой сервопривод, включая B при имитации ДВС")
+    else:
+        details = ", ".join(missing) if missing else "условие покоя зависит от режима имитации"
+        report("FAIL", "Battery Monitor не учитывает все активные выходы: " + details)
+
+
 def check_battery_calibration() -> None:
     """Keep the physical divider ratio distinct from the field-calibration multiplier."""
     monitor = read_text(SOURCE_DIR / "battery_monitor.cpp")
@@ -658,6 +692,7 @@ def main() -> int:
         print("\n--- Проверка модулей ---")
         check_module_pairs()
         check_battery_calibration()
+        check_battery_motor_rest_regressions()
         print("\n--- Проверка приложения ---")
         check_app_entry_points()
         check_motor_safety_anchor()
