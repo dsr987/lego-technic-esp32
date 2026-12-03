@@ -38,16 +38,14 @@ static bool wasAtRest = true;
 static unsigned long restStartMillis = 0;
 static bool firstStatusRun = true;
 
-// Состояние приложения объявлено в lego_technic_esp32.ino
-extern Mode currentMode;
-
+// Состояние каналов объявлено в lego_technic_esp32.ino.
 extern int motorAVal;
 extern int motorBVal;
 extern int motorCVal;
 extern int motorDVal;
+extern int motorEVal;
+extern int motorFVal;
 extern int servoVal;
-
-extern bool engineSimOn;
 
 
 // ---------- Измерение напряжения ----------
@@ -114,20 +112,17 @@ int getBestRssi() {
 void updateStatus() {
   battV = readBatteryVoltage();
 
-  bool atRest = (engineSimOn && currentMode == MODE_CAR)
-    ? (
-        motorAVal == 0 &&
-        motorCVal == 0 &&
-        motorDVal == 0 &&
-        servoVal == 0
-      )
-    : (
-        motorAVal == 0 &&
-        motorBVal == 0 &&
-        motorCVal == 0 &&
-        motorDVal == 0 &&
-        servoVal == 0
-      );
+  // Заряд обновляется только после остановки всех физических выходов.
+  // B учитывается и в режиме имитации ДВС: на холостом ходу он также вращается.
+  // E/F — дополнительные каналы FeatherWing, их активность тоже влияет на просадку.
+  const bool atRest =
+    motorAVal == 0 &&
+    motorBVal == 0 &&
+    motorCVal == 0 &&
+    motorDVal == 0 &&
+    motorEVal == 0 &&
+    motorFVal == 0 &&
+    servoVal == 0;
 
   if (atRest) {
     if (!wasAtRest) {
