@@ -53,6 +53,9 @@ static void setDCBridge(int in1, int in2, int pwmChannel, int val) {
 }
 
 
+// Общая точка применения логического состояния B с учётом reverseB.
+static void applyMotorBOutput();
+
 // ---------- Мотор A ----------
 
 void applyMotorA(int val) {
