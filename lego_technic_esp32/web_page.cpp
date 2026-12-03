@@ -1426,6 +1426,9 @@ function applyMotorModeUI(ch){
     };
     ws.onclose = function(){ 
       releaseAllMotorButtons(true);
+      // Потеря связи сбрасывает не только TX-состояние, но и фактическое состояние UI.
+      // Иначе после переподключения слайдеры могут показывать устаревшие ненулевые значения.
+      zeroAll();
       document.querySelectorAll('[data-position-target]').forEach(function(button){button.classList.remove('position-reached');});
       var positionStatus=$('position-servo-status');
       if(positionStatus){positionStatus.textContent='Нет связи';positionStatus.classList.remove('error');}

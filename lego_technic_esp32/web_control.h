@@ -3,8 +3,11 @@
 #include <Arduino.h>
 #include <ESPAsyncWebServer.h>
 
-// Обработка входящих команд и событий WebSocket
+// WebSocket callback только принимает и ставит сообщения в ограниченную очередь.
 void handleWsMessage(AsyncWebSocketClient *client, uint8_t *data, size_t len);
+
+// Выполняет не более одной принятой команды из основного loop().
+void processPendingWsMessages();
 
 void onWsEvent(
   AsyncWebSocket *server,
