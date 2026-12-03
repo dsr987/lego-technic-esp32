@@ -182,7 +182,7 @@ def check_motor_b_state_consistency() -> None:
         and "applyMotorBOutput();" in manual_block.group("body"),
         reverse_block is not None
         and "requestedReverseB != reverseB" in reverse_block.group("body")
-        and "applyMotorB(motorBVal);" in reverse_block.group("body"),
+        and "if (motionArmed) applyMotorB(motorBVal);" in reverse_block.group("body"),
     )
     if all(checks):
         report("PASS", "Мотор B хранит логическую команду, reverseB применяется только на выходе и сразу обновляется")
