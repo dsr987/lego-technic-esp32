@@ -393,8 +393,14 @@ static void processWsMessage(uint8_t *data, size_t len,
   if (doc.containsKey("revB")) {
     if (!doc["revB"].is<int>()) return;
 
-    reverseB = doc["revB"].as<int>() == 1;
-    saveReverseB(reverseB);
+    const bool requestedReverseB = doc["revB"].as<int>() == 1;
+    if (requestedReverseB != reverseB) {
+      reverseB = requestedReverseB;
+      saveReverseB(reverseB);
+      // Сразу применяем новый реверс к сохранённой логической команде B.
+      // Это одинаково работает для ручного управления и имитации ДВС.
+      applyMotorB(motorBVal);
+    }
   }
 
   if (doc.containsKey("revC")) {
