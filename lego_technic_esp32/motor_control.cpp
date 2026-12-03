@@ -68,20 +68,28 @@ void applyMotorA(int val) {
       33.0 + 67.0 * abs(motorAVal) / 100.0 + 0.5
     );
 
-    int actualB = reverseB ? -aux : aux;
     const int previousB = motorBVal;
-    motorBVal = actualB;
-    if (previousB != actualB) {
+    motorBVal = aux;
+    if (previousB != motorBVal) {
       serialLogPrintf("[ENG][OUTPUT] throttleA=%d motorB=%d reverseB=%d\n",
-          motorAVal, actualB, reverseB ? 1 : 0);
+          motorAVal, motorBVal, reverseB ? 1 : 0);
     }
 
-    i2cMotorBackendSetMotor(I2CMotorChannel::B, actualB);
+    applyMotorBOutput();
   }
 }
 
 
 // ---------- Мотор B ----------
+
+// motorBVal всегда хранит логическую команду до применения reverseB.
+// Единственная точка преобразования задаёт физическое направление FeatherWing.
+static void applyMotorBOutput() {
+  i2cMotorBackendSetMotor(
+    I2CMotorChannel::B,
+    reverseB ? -motorBVal : motorBVal
+  );
+}
 
 void applyMotorB(int val) {
   const int previousB = motorBVal;
@@ -91,10 +99,7 @@ void applyMotorB(int val) {
         motorBVal, reverseB ? 1 : 0);
   }
 
-  i2cMotorBackendSetMotor(
-    I2CMotorChannel::B,
-    reverseB ? -motorBVal : motorBVal
-  );
+  applyMotorBOutput();
 }
 
 
