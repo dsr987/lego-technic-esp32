@@ -33,6 +33,7 @@ LIBRARIES = (
     "Adafruit SSD1306",
     "Adafruit GFX Library",
     "Adafruit BusIO",
+    "Adafruit Motor Shield V2 Library@1.1.4",
     "ESP32Servo",
     "ElegantOTA@3.1.0",
 )
@@ -175,9 +176,7 @@ def main() -> int:
                 "-e",
                 'require "yaml"; ARGV.each { |path| YAML.parse_file(path); puts "УСПЕХ: синтаксис YAML #{path}" }',
                 ".github/workflows/ci-build-deploy.yml",
-                ".github/workflows/pull-request-validation.yml",
                 ".github/workflows/release-versioning.yml",
-                ".github/workflows/release-metadata-validation.yml",
                 ".github/workflows/publish-release.yml",
             )
         else:

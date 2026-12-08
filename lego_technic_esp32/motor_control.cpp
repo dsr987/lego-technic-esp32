@@ -27,6 +27,7 @@ extern bool reverseD;
 extern bool reverseE;
 extern bool reverseF;
 extern bool engineSimOn;
+extern bool motionArmed;
 
 
 // ---------- Базовое управление мостом TB6612FNG ----------
@@ -52,6 +53,9 @@ static void setDCBridge(int in1, int in2, int pwmChannel, int val) {
 }
 
 
+// Общая точка применения логического состояния B с учётом reverseB.
+static void applyMotorBOutput();
+
 // ---------- Мотор A ----------
 
 void applyMotorA(int val) {
@@ -67,20 +71,28 @@ void applyMotorA(int val) {
       33.0 + 67.0 * abs(motorAVal) / 100.0 + 0.5
     );
 
-    int actualB = reverseB ? -aux : aux;
     const int previousB = motorBVal;
-    motorBVal = actualB;
-    if (previousB != actualB) {
+    motorBVal = aux;
+    if (previousB != motorBVal) {
       serialLogPrintf("[ENG][OUTPUT] throttleA=%d motorB=%d reverseB=%d\n",
-          motorAVal, actualB, reverseB ? 1 : 0);
+          motorAVal, motorBVal, reverseB ? 1 : 0);
     }
 
-    i2cMotorBackendSetMotor(I2CMotorChannel::B, actualB);
+    applyMotorBOutput();
   }
 }
 
 
 // ---------- Мотор B ----------
+
+// motorBVal всегда хранит логическую команду до применения reverseB.
+// Единственная точка преобразования задаёт физическое направление FeatherWing.
+static void applyMotorBOutput() {
+  i2cMotorBackendSetMotor(
+    I2CMotorChannel::B,
+    reverseB ? -motorBVal : motorBVal
+  );
+}
 
 void applyMotorB(int val) {
   const int previousB = motorBVal;
@@ -90,10 +102,7 @@ void applyMotorB(int val) {
         motorBVal, reverseB ? 1 : 0);
   }
 
-  i2cMotorBackendSetMotor(
-    I2CMotorChannel::B,
-    reverseB ? -motorBVal : motorBVal
-  );
+  applyMotorBOutput();
 }
 
 
@@ -157,6 +166,7 @@ void updateDriverStandby() {
 // ---------- Аварийная остановка ----------
 
 void stopAll(const char *reason) {
+  motionArmed = false;
   serialLogPrintf("[FW][STOP] reason=%s\n", reason ? reason : "unspecified");
   // Отменяем автоматическое позиционирование C перед общей остановкой.
   positionalServoCancel();
@@ -164,15 +174,19 @@ void stopAll(const char *reason) {
   // Отключаем имитацию двигателя.
   engineSimOn = false;
 
-  motorAVal = 0;
-  motorBVal = 0;
+  // Сначала запрашиваем STOP на FeatherWing. При занятом I2C запрос остаётся
+  // pending, а ненулевые значения сохраняются для повторной попытки watchdog.
+  const bool featherWingStopIssued = i2cMotorBackendStopAll();
+  if (featherWingStopIssued) {
+    motorAVal = 0;
+    motorBVal = 0;
+    motorEVal = 0;
+    motorFVal = 0;
+  }
+
+  // Прямые каналы C/D останавливаются независимо от состояния I2C.
   motorCVal = 0;
   motorDVal = 0;
-  motorEVal = 0;
-  motorFVal = 0;
-
-  // Останавливаем FeatherWing-каналы A/B/E/F и прямые C/D.
-  i2cMotorBackendStopAll();
   setDCBridge(TB_AIN1, TB_AIN2, LEDC_CH_C, 0);
   setDCBridge(TB_BIN1, TB_BIN2, LEDC_CH_D, 0);
 
