@@ -70,7 +70,8 @@
     152,
     154,
     156,
-    159
+    159,
+    161
   ],
   "release_prs": [
     10,
@@ -102,9 +103,10 @@
     148,
     152,
     154,
-    159
+    159,
+    161
   ],
-  "last_processed_pr": 159,
+  "last_processed_pr": 161,
   "last_release_type": "patch",
-  "last_version": "0.14.7"
+  "last_version": "0.14.8"
 }
