@@ -30,7 +30,7 @@
 
 ## Демо
 
-<a href="https://dsr987.github.io/lego-technic-esp32/index.html?v=0.14.8"><img src="https://img.shields.io/badge/Попробовать-WebGUI-blue?style=for-the-badge" alt="Попробовать WebGUI"></a>
+<a href="https://dsr987.github.io/lego-technic-esp32/index.html?v=0.15.0"><img src="https://img.shields.io/badge/Попробовать-WebGUI-blue?style=for-the-badge" alt="Попробовать WebGUI"></a>
 
 Демо позволяет изучить интерфейс без подключения к физической модели.
 
@@ -50,6 +50,8 @@
 - [Иллюстрации распиновки и схем подключения](docs/assets/connection-guide/README.md)
 - [Руководство по подключению и сборке](docs/connection_guide.md)
 - [Планирование Hardware 2.0: распиновка, разъёмы и ревизионный список](docs/hardware_2.0/README.md)
+- [Hardware 3.0: обзор новой аппаратной ревизии](docs/hardware_3.0/README.md)
+- [Hardware 3.0: дисплей 128×32 и аудиомодуль](docs/hardware_3.0/display_audio.md)
 - [Hardware 3.0: инвентаризация оборудования, компонентов и проводов](docs/hardware_3.0/assembly_inventory.md)
 
 ## Первоначальная прошивка ESP32
@@ -74,7 +76,7 @@
 После обновления Factory заменится основной прошивкой LEGO Technic, а точка доступа станет `LegoTechnic`.
 
 ## Текущий статус
-**Текущая версия прошивки: 0.14.8**
+**Текущая версия прошивки: 0.15.0**
 <a href="https://github.com/dsr987/lego-technic-esp32/blob/main/lego_technic_esp32/lego_technic_esp32.ino"><img src="https://img.shields.io/badge/Посмотреть-код-blue?style=for-the-badge" alt="Посмотреть код"></a>
 
 <a href="https://github.com/dsr987/lego-technic-esp32/releases/latest/download/lego_technic_esp32.ino.bin" download><img src="https://img.shields.io/badge/Скачать-прошивку%20ESP32-blue?style=for-the-badge" alt="Скачать прошивку для ESP32"></a>

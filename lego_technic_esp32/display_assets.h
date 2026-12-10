@@ -1,6 +1,6 @@
 #pragma once
 
-// OLED Update 2.0 1-bit graphics for Adafruit_GFX::drawBitmap().
+// OLED graphics for Adafruit_GFX. Existing mode and boot bitmaps are scaled at runtime for 128x32.
 // Bitmaps are MSB-first and stored in flash memory via PROGMEM.
 #include <Arduino.h>
 #include <pgmspace.h>
