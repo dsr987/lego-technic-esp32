@@ -160,12 +160,6 @@ static void drawModeIcon() {
                    icon, sourceWidth, sourceHeight, width, height);
 }
 
-static void drawLowBatteryMark() {
-  display.drawTriangle(91, 4, 85, 15, 97, 15, SSD1306_WHITE);
-  display.drawLine(91, 7, 91, 11, SSD1306_BLACK);
-  display.drawPixel(91, 13, SSD1306_BLACK);
-}
-
 // Компоновка 128x32: режим | заряд 0–100% | статус WebSocket-подключения.
 void updateDisplay() {
   if (!oledAvailable || !oledDisplayEnabled) return;
@@ -187,7 +181,7 @@ void updateDisplay() {
   display.setTextSize(2);
   display.setCursor(43, 9);
   display.printf("%d%%", batteryPercent);
-  if (lowBattery) drawLowBatteryMark();
+  if (lowBattery) display.drawRect(40, 6, 57, 20, SSD1306_WHITE);
   display.drawLine(99, 4, 99, 27, SSD1306_WHITE);
   drawWifiIcon(106, 10, wifiConnected);
 
